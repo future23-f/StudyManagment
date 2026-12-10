@@ -5,7 +5,7 @@ const SECTIONS = [
   { key: "papers", label: "Old Papers", icon: "📝" },
   { key: "other", label: "Other Materials", icon: "📦" },
 ];
-const COLORS = ["#4f46e5", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#8b5cf6", "#14b8a6", "#64748b"];
+const COLORS = ["#4b5563", "#6b7280", "#9ca3af", "#374151", "#57534e", "#64748b", "#0e7490", "#4d7c0f", "#b45309", "#b91c1c", "#6d28d9"];
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $("#view");
 
@@ -178,6 +178,16 @@ const render = {
             </div>`).join("")}</div>` : `<p class="muted">No sessions logged yet. Open a subject and start the timer.</p>`}
         </div>
       </div>
+      <div class="panel">
+        <h2>Study plan — up next</h2>
+        ${st.plan.length ? st.plan.map((t) => `
+          <div class="topic">
+            <input type="checkbox" data-pdone="${t.id}" title="Mark as finished" />
+            <span class="dot" style="width:10px;height:10px;border-radius:50%;flex:none;background:${esc(t.subject_color)}"></span>
+            <span class="title"><a href="#/subject/${t.subject_id}" class="muted">${esc(t.subject_name)}</a> · ${esc(t.title)}</span>
+            ${dueChip(t.due_date)}
+          </div>`).join("") : `<p class="muted">Nothing planned. Open a subject → <b>Study Plan</b> to add tasks.</p>`}
+      </div>
       <div class="page-head" style="margin:26px 0 14px"><h1 style="font-size:20px">Your subjects</h1></div>
       ${subjects.length ? `<div class="subject-grid">${subjects.map(subjectCard).join("")}</div>` : `
         <div class="panel empty"><div class="big">📚</div><p>No subjects yet. Create your first subject to start uploading materials and tracking study time.</p>
@@ -186,14 +196,23 @@ const render = {
     $("#newSubj").onclick = () => subjectModal();
     $("#newSubj2")?.addEventListener("click", () => subjectModal());
     view.querySelectorAll(".subject-card").forEach((c) => (c.onclick = () => (location.hash = `#/subject/${c.dataset.id}`)));
+    view.querySelectorAll("[data-cdel]").forEach((b) => (b.onclick = (e) => {
+      e.stopPropagation();
+      deleteSubject(subjects.find((x) => x.id == b.dataset.cdel));
+    }));
+    view.querySelectorAll("[data-pdone]").forEach((c) => (c.onchange = async () => {
+      await api(`/topics/${c.dataset.pdone}`, { method: "PATCH", body: JSON.stringify({ done: c.checked }) });
+      toast("Task finished ✔");
+      route();
+    }));
   },
 
   async subject(id) {
     const s = await api(`/subjects/${id}`);
     const goalPct = s.goal_hours > 0 ? Math.min(100, (s.minutes / 60 / s.goal_hours) * 100) : null;
     const topicPct = s.topics_total ? (s.topics_done / s.topics_total) * 100 : 0;
-    const counts = { ...s.counts, topics: s.topics_total, sessions: s.sessions.length };
-    if (![...SECTIONS.map((x) => x.key), "topics", "sessions"].includes(currentTab)) currentTab = "notes";
+    const counts = { ...s.counts, plan: `${s.topics_done}/${s.topics_total}`, sessions: s.sessions.length };
+    if (![...SECTIONS.map((x) => x.key), "plan", "sessions"].includes(currentTab)) currentTab = "notes";
 
     view.innerHTML = `
       <div class="hero-grid">
@@ -216,7 +235,7 @@ const render = {
           </div>
           <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
             <div style="--c:${esc(s.color)}">
-              <div class="progress-label"><span>Topics covered</span><span>${s.topics_done}/${s.topics_total}</span></div>
+              <div class="progress-label"><span>Study plan done</span><span>${s.topics_done}/${s.topics_total} tasks</span></div>
               <div class="progress"><div style="width:${topicPct}%"></div></div>
             </div>
             ${goalPct !== null ? `<div style="--c:${esc(s.color)}">
@@ -240,20 +259,14 @@ const render = {
       <div class="panel">
         <div class="tabs">
           ${SECTIONS.map((x) => `<button class="tab" data-tab="${x.key}">${x.icon} ${x.label}<span class="count">${counts[x.key]}</span></button>`).join("")}
-          <button class="tab" data-tab="topics">✅ Topics<span class="count">${counts.topics}</span></button>
+          <button class="tab" data-tab="plan">🗓️ Study Plan<span class="count">${counts.plan}</span></button>
           <button class="tab" data-tab="sessions">📅 Sessions<span class="count">${counts.sessions}</span></button>
         </div>
         <div id="tabBody"></div>
       </div>`;
 
     $("#editSubj").onclick = () => subjectModal(s);
-    $("#delSubj").onclick = async () => {
-      if (!confirm(`Delete "${s.name}" and ALL its saved materials and sessions? This cannot be undone.`)) return;
-      await api(`/subjects/${s.id}`, { method: "DELETE" });
-      if (Timer.get()?.subjectId === s.id) Timer.set(null);
-      toast("Subject deleted");
-      location.hash = "#/";
-    };
+    $("#delSubj").onclick = () => deleteSubject(s);
     $("#tStart").onclick = () => Timer.start(s.id);
     $("#tPause").onclick = () => Timer.pause();
     $("#tStop").onclick = () => Timer.stop(true).catch((e) => toast(e.message, true));
@@ -264,12 +277,25 @@ const render = {
   },
 };
 
+async function deleteSubject(s) {
+  if (!confirm(`Delete "${s.name}"?\n\nThis permanently removes ALL its uploaded files, study plan and sessions.`)) return;
+  try {
+    await api(`/subjects/${s.id}`, { method: "DELETE" });
+    if (Timer.get()?.subjectId === s.id) Timer.set(null);
+    toast(`"${s.name}" deleted`);
+    if (location.hash === "#/" || !location.hash) route(); else location.hash = "#/";
+  } catch (e) { toast(e.message, true); }
+}
+
 function subjectCard(s) {
   const files = s.counts.notes + s.counts.papers + s.counts.other;
   const pct = s.topics_total ? (s.topics_done / s.topics_total) * 100 : 0;
   return `
     <div class="panel subject-card" data-id="${s.id}" style="--c:${esc(s.color)}">
-      <h3>${esc(s.name)}</h3>
+      <div class="row" style="justify-content:space-between;align-items:flex-start">
+        <h3>${esc(s.name)}</h3>
+        <button class="card-del" data-cdel="${s.id}" title="Delete subject">🗑</button>
+      </div>
       <div class="desc">${esc(s.description) || "&nbsp;"}</div>
       <div class="chips">
         ${examChip(s.exam_date)}
@@ -279,7 +305,7 @@ function subjectCard(s) {
         <span class="chip">📦 ${s.counts.other}</span>
       </div>
       <div>
-        <div class="progress-label"><span>Topics</span><span>${s.topics_done}/${s.topics_total}</span></div>
+        <div class="progress-label"><span>Study plan</span><span>${s.topics_done}/${s.topics_total} done</span></div>
         <div class="progress"><div style="width:${pct}%"></div></div>
       </div>
       <div class="muted" style="font-size:12px">${files} file${files === 1 ? "" : "s"} · ${s.last_studied ? "last studied " + fmtDate(s.last_studied) : "not studied yet"}</div>
@@ -290,7 +316,7 @@ function subjectCard(s) {
 function renderTab(s) {
   view.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === currentTab));
   const body = $("#tabBody");
-  if (currentTab === "topics") return renderTopics(s, body);
+  if (currentTab === "plan") return renderPlan(s, body);
   if (currentTab === "sessions") return renderSessions(s, body);
 
   const sec = SECTIONS.find((x) => x.key === currentTab);
@@ -385,27 +411,55 @@ function uploadFiles(s, section, fileList) {
   });
 }
 
-function renderTopics(s, body) {
+function dueChip(iso, done = false) {
+  if (!iso) return "";
+  const d = daysUntil(iso);
+  if (done) return `<span class="chip">${fmtDate(iso)}</span>`;
+  if (d < 0) return `<span class="chip hot">Overdue · ${fmtDate(iso)}</span>`;
+  if (d === 0) return `<span class="chip warn">Today</span>`;
+  if (d === 1) return `<span class="chip warn">Tomorrow</span>`;
+  return `<span class="chip">${fmtDate(iso)}</span>`;
+}
+
+function planRow(t) {
+  return `
+    <div class="topic ${t.done ? "done" : ""}">
+      <input type="checkbox" data-tid="${t.id}" ${t.done ? "checked" : ""} title="${t.done ? "Mark as not finished" : "Mark as finished"}"/>
+      <span class="title">${esc(t.title)}</span>
+      ${dueChip(t.due_date, t.done)}
+      <button class="x-btn" data-tdel="${t.id}" title="Remove task">×</button>
+    </div>`;
+}
+
+function renderPlan(s, body) {
+  const todo = s.topics.filter((t) => !t.done), done = s.topics.filter((t) => t.done);
+  const pct = s.topics.length ? Math.round((done.length / s.topics.length) * 100) : 0;
   body.innerHTML = `
-    <form class="row" id="topicForm" style="margin-bottom:12px">
-      <input type="text" id="topicTitle" placeholder="Add a topic / chapter to cover, e.g. “Chapter 3 – Integrals”" maxlength="300" />
-      <button class="btn primary">Add</button>
+    <form class="row wrap" id="topicForm" style="margin-bottom:14px">
+      <input type="text" id="topicTitle" class="grow" style="min-width:220px;width:auto" placeholder="Add a task, e.g. “Revise chapter 3” or “Do 2019 paper”" maxlength="300" />
+      <input type="date" id="topicDate" style="width:auto" title="Planned date (optional)" />
+      <button class="btn primary">Add task</button>
     </form>
-    ${s.topics.length ? s.topics.map((t) => `
-      <div class="topic ${t.done ? "done" : ""}">
-        <input type="checkbox" data-tid="${t.id}" ${t.done ? "checked" : ""}/>
-        <span class="title">${esc(t.title)}</span>
-        <button class="x-btn" data-tdel="${t.id}" title="Remove">×</button>
-      </div>`).join("") : `<div class="empty"><div class="big">✅</div>Break the subject into topics and tick them off as you go.</div>`}`;
+    ${s.topics.length ? `
+      <div style="margin-bottom:14px;--c:${esc(s.color)}">
+        <div class="progress-label"><span>${done.length} of ${s.topics.length} tasks finished</span><span>${pct}%</span></div>
+        <div class="progress"><div style="width:${pct}%"></div></div>
+      </div>
+      <div class="plan-head">To do (${todo.length})</div>
+      ${todo.length ? todo.map(planRow).join("") : `<p class="muted" style="padding:6px 4px">All tasks finished 🎉</p>`}
+      ${done.length ? `<div class="plan-head" style="margin-top:18px">Finished (${done.length})</div>${done.map(planRow).join("")}` : ""}
+    ` : `<div class="empty"><div class="big">🗓️</div>Plan your study for this subject: add tasks with a date and tick the box when each one is finished.</div>`}`;
   $("#topicForm").onsubmit = async (e) => {
     e.preventDefault();
     const title = $("#topicTitle").value.trim();
     if (!title) return;
-    await api(`/subjects/${s.id}/topics`, { method: "POST", body: JSON.stringify({ title }) }).catch((er) => toast(er.message, true));
+    await api(`/subjects/${s.id}/topics`, { method: "POST", body: JSON.stringify({ title, due_date: $("#topicDate").value || null }) })
+      .catch((er) => toast(er.message, true));
     route();
   };
   body.querySelectorAll("[data-tid]").forEach((c) => (c.onchange = async () => {
     await api(`/topics/${c.dataset.tid}`, { method: "PATCH", body: JSON.stringify({ done: c.checked }) });
+    if (c.checked) toast("Task finished ✔");
     route();
   }));
   body.querySelectorAll("[data-tdel]").forEach((b) => (b.onclick = async () => {

@@ -85,6 +85,19 @@ def init_db():
             );
             """
         )
+        # migration: study-plan tasks get an optional planned date
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(topics)")}
+        if "due_date" not in cols:
+            conn.execute("ALTER TABLE topics ADD COLUMN due_date TEXT")
+
+
+def valid_date(value):
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value).isoformat()
+    except (TypeError, ValueError):
+        raise ApiError(400, "Invalid date")
 
 
 DB = None
@@ -172,6 +185,12 @@ def stats():
             """SELECT se.*, su.name subject_name, su.color subject_color
                FROM sessions se JOIN subjects su ON su.id = se.subject_id
                ORDER BY se.day DESC, se.id DESC LIMIT 8"""
+        ),
+        "plan": q(
+            """SELECT t.*, su.name subject_name, su.color subject_color
+               FROM topics t JOIN subjects su ON su.id = t.subject_id
+               WHERE t.done = 0
+               ORDER BY t.due_date IS NULL, t.due_date, t.id LIMIT 8"""
         ),
     }
 
@@ -281,7 +300,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(400, "Name is required")
                 sid = execute(
                     "INSERT INTO subjects(name, description, color, exam_date, goal_hours, created_at) VALUES (?,?,?,?,?,?)",
-                    (name[:120], (b.get("description") or "")[:1000], b.get("color") or "#4f46e5",
+                    (name[:120], (b.get("description") or "")[:1000], b.get("color") or "#4b5563",
                      b.get("exam_date") or None, float(b.get("goal_hours") or 0), now()),
                 )
                 return self.send_json(require_subject(sid), 201)
@@ -292,7 +311,8 @@ class Handler(BaseHTTPRequestHandler):
                     s = subject_summary(require_subject(sid))
                     s["materials"] = q("SELECT * FROM materials WHERE subject_id=? ORDER BY uploaded_at DESC", (sid,))
                     s["sessions"] = q("SELECT * FROM sessions WHERE subject_id=? ORDER BY day DESC, id DESC", (sid,))
-                    s["topics"] = q("SELECT * FROM topics WHERE subject_id=? ORDER BY done, id", (sid,))
+                    s["topics"] = q(
+                        "SELECT * FROM topics WHERE subject_id=? ORDER BY done, due_date IS NULL, due_date, id", (sid,))
                     return self.send_json(s)
                 if m == "PUT":
                     s = require_subject(sid)
@@ -331,10 +351,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(q("SELECT * FROM sessions WHERE id=?", (rid,), one=True), 201)
             if n == 3 and parts[2] == "topics" and m == "POST":
                 require_subject(sid)
-                title = (self.read_json().get("title") or "").strip()
+                b = self.read_json()
+                title = (b.get("title") or "").strip()
                 if not title:
                     raise ApiError(400, "Title is required")
-                rid = execute("INSERT INTO topics(subject_id, title, created_at) VALUES (?,?,?)", (sid, title[:300], now()))
+                rid = execute("INSERT INTO topics(subject_id, title, due_date, created_at) VALUES (?,?,?,?)",
+                              (sid, title[:300], valid_date(b.get("due_date")), now()))
                 return self.send_json(q("SELECT * FROM topics WHERE id=?", (rid,), one=True), 201)
 
         if parts[0] == "materials" and n >= 2:
@@ -379,8 +401,9 @@ class Handler(BaseHTTPRequestHandler):
                 t = q("SELECT * FROM topics WHERE id=?", (tid,), one=True)
                 if not t:
                     raise ApiError(404, "Topic not found")
-                execute("UPDATE topics SET done=?, title=? WHERE id=?",
-                        (1 if b.get("done", t["done"]) else 0, (b.get("title") or t["title"])[:300], tid))
+                due = valid_date(b["due_date"]) if "due_date" in b else t["due_date"]
+                execute("UPDATE topics SET done=?, title=?, due_date=? WHERE id=?",
+                        (1 if b.get("done", t["done"]) else 0, (b.get("title") or t["title"])[:300], due, tid))
                 return self.send_json(q("SELECT * FROM topics WHERE id=?", (tid,), one=True))
             if m == "DELETE":
                 execute("DELETE FROM topics WHERE id=?", (tid,))
