@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Study Management</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <a href="#/" class="brand">
+        <span class="brand-mark">S</span>
+        <span>Study<b>Desk</b></span>
+      </a>
+      <nav>
+        <a href="#/" class="nav-link" data-nav="dashboard">
+          <svg viewBox="0 0 24 24"><path d="M3 13h8V3H3zm0 8h8v-6H3zm10 0h8V11h-8zm0-18v6h8V3z"/></svg>
+          Dashboard
+        </a>
+      </nav>
+      <div class="side-head">
+        <span>Subjects</span>
+        <button class="icon-btn" id="addSubjectSide" title="New subject">+</button>
+      </div>
+      <div id="subjectNav" class="subject-nav"></div>
+      <div id="timerDock" class="timer-dock hidden"></div>
+    </aside>
+
+    <main id="view" class="main"></main>
+  </div>
+
+  <div id="modalRoot"></div>
+  <div id="toasts" class="toasts"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
